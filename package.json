@@ -1,13 +1,29 @@
 {
   "name": "stdout2webstream",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "module": "index.ts",
   "type": "module",
-  "bin": "./index.ts",
+  "bin": {
+    "stdout2webstream": "cli.mjs"
+  },
   "devDependencies": {
     "@types/bun": "latest"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "index.ts",
+    "cli.mjs"
+  ],
+  "rustify": {
+    "bins": {
+      "stdout2webstream": "stdout2webstream"
+    },
+    "mode": "hybrid",
+    "rootEnv": "STDOUT2WEBSTREAM_PACKAGE_ROOT"
   }
 }

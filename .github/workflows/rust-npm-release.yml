@@ -1,0 +1,45 @@
+name: Rust npm release
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build, without v (defaults to the Cargo version)
+        type: string
+      publish:
+        description: Publish the verified packages to npm latest
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: snomiao/rustify/.github/workflows/rust-npm-build.yml@releases/v1
+    with:
+      manifest: rs/Cargo.toml
+      bins: stdout2webstream
+      version: ${{ inputs.version }}
+      smoke: stdout2webstream --version
+      smoke-no-binary: stdout2webstream --version
+      parity: node tests/parity.mjs
+      parity-platforms: '["linux-x64","darwin-arm64","win32-x64"]'
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: snomiao/rustify/actions/publish@releases/v1
+
+  verify:
+    needs: publish
+    uses: snomiao/rustify/.github/workflows/rust-npm-verify.yml@releases/v1
+    with:
+      smoke: stdout2webstream --version
+      smoke-no-binary: stdout2webstream --version

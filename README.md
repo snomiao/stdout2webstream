@@ -1,5 +1,11 @@
 # stdout2webstream
 
+Pipe a command into `stdout2webstream`. The CLI prints its HTTP address. Each client receives stdin from the beginning, including bytes written before it connected, and can keep reading until EOF. Set `PORT` to choose the port (default 3000). The server retains the stream history in memory for late clients.
+
+The npm release workflow builds a Rust executable for Linux, macOS and Windows on x64 and arm64. Install with `npm i -g stdout2webstream`, `bun i -g stdout2webstream` or `pnpm add -g stdout2webstream`. The launcher uses Bun when installed; on Node-only machines its install script selects Node. With pnpm, approve the package's build script if prompted (`pnpm approve-builds -g` for a global install). Leaving out the optional platform package uses the JavaScript entry. The Bun import from `index.ts` remains available.
+
+Pull requests build and install-test the packages. For a release, configure the npm trusted publisher for `snomiao/stdout2webstream` with workflow `rust-npm-release.yml`. Running `sh release.sh` tags the next patch, dispatches the verified npm release for that tag, and builds and pushes the Docker image. To rehearse only, dispatch the workflow with **Publish** unchecked.
+
 ## Use cases
 
 
