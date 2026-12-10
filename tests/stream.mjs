@@ -17,7 +17,7 @@ const exited = once(server, 'exit');
 const lines = createInterface({ input: server.stdout });
 let timer;
 const timedOut = new Promise((_, reject) => {
-  timer = setTimeout(() => reject(new Error('stream parity timed out')), 20000);
+  timer = setTimeout(() => reject(new Error('stream parity timed out')), 45000);
 });
 async function verify() {
   const [address] = await once(lines, 'line');
@@ -39,6 +39,8 @@ async function verify() {
   }
   assert.deepEqual(Buffer.concat(observed), prefix);
   const second = await fetch(`${url}/?other`, { method: 'POST', body: 'request body' });
+  // Bun.serve formerly closed an idle HTTP stream after ten seconds.
+  await new Promise(resolve => setTimeout(resolve, 12000));
   const suffix = Buffer.alloc(130000, 0xe3);
   server.stdin.end(suffix);
   while (true) {

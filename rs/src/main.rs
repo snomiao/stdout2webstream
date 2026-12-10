@@ -123,7 +123,8 @@ async fn main() -> io::Result<()> {
     let home_config = env::var_os("HOME")
         .or_else(|| env::var_os("USERPROFILE"))
         .is_some_and(|home| std::path::PathBuf::from(home).join(".bunfig.toml").exists());
-    if (project_config
+    if (env::var_os("BUN_OPTIONS").is_some()
+        || project_config
         || std::path::Path::new(&format!(".env.{mode_config}")).exists()
         || home_config)
         && js_fallback::package_root().is_some()
@@ -138,7 +139,14 @@ async fn main() -> io::Result<()> {
                 .and_then(|value| value.parse::<u16>().ok())
         })
         .unwrap_or(3000);
-    let listener = bind(port)?;
+    let listener = match bind(port) {
+        Ok(listener) => listener,
+        Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+            eprintln!("Failed to start server. Is port {port} in use?");
+            std::process::exit(1);
+        }
+        Err(error) => return Err(error),
+    };
     let (updates, history) = watch::channel(History::default());
     let first_request = Arc::new(Notify::new());
     let service = Service {

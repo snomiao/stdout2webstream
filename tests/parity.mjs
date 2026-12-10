@@ -8,3 +8,4 @@ const binary = join(process.env.RUSTIFY_BIN_DIR ?? file('../rs/target/debug'), n
 for (const invocation of [['bun', file('../index.ts')], [binary], [process.execPath, file('../cli.mjs')]]) {
   execFileSync(process.execPath, [file('./stream.mjs'), ...invocation], { stdio: 'inherit' });
 }
+execFileSync(process.execPath, [file('./runtime-options.mjs'), binary], { stdio: 'inherit' });
