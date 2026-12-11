@@ -4,7 +4,26 @@ Pipe a command into `stdout2webstream`. The CLI prints its HTTP address. Each cl
 
 The npm release workflow builds a Rust executable for Linux, macOS and Windows on x64 and arm64. Install with `npm i -g stdout2webstream`, `bun i -g stdout2webstream` or `pnpm add -g stdout2webstream`. The launcher uses Bun when installed; on Node-only machines its install script selects Node. With pnpm, approve the package's build script if prompted (`pnpm approve-builds -g` for a global install). Leaving out the optional platform package uses the JavaScript entry. The Bun import from `index.ts` remains available.
 
-Pull requests build and install-test the packages. For a release, configure the npm trusted publisher for `snomiao/stdout2webstream` with workflow `rust-npm-release.yml`. Running `sh release.sh` atomically pushes the release commit to main and its matching patch tag, dispatches the verified npm release for that tag, and builds and pushes the Docker image. Publication requires an explicit unused stable version on main or its matching tag. The workflow checks all seven versions before the first upload. To rehearse only, dispatch the workflow with **Publish** unchecked.
+Pull requests build and install-test the packages. For a release, configure the npm trusted publisher for `snomiao/stdout2webstream` with workflow `rust-npm-release.yml`. Running `sh release.sh` atomically pushes the release commit to main and its matching patch tag, dispatches the verified npm release for that tag, and builds and pushes the Docker image. Publication requires an explicit unused stable version on main or its matching tag. The workflow checks all seven versions before the first upload. To rehearse only, dispatch the workflow with **Publish** unchecked. The release build stamps the version it publishes into `package.json` and into the binary (`rs/Cargo.toml`): that is the version the update notice compares.
+
+## Updates
+
+A global install (`npm i -g`, `bun i -g`, `pnpm add -g`) asks the npm registry for a newer version at most once a day, in the background. The server never waits for it, and the check never reads stdin: every byte piped in still reaches the clients. When a newer version is out, `stdout2webstream` says so on stderr right after its startup line, only when stderr is a terminal, and once per check. The command it names is for the package manager that installed this copy:
+
+```
+serving stdin into http://localhost:3000
+stdout2webstream 0.1.4 is available (this is 0.1.3). Update: npm install -g stdout2webstream@latest
+(STDOUT2WEBSTREAM_UPDATES=off turns these notices off.)
+```
+
+stdout still carries only the startup line. `stdout2webstream --version` gives the notice after the version.
+
+- `STDOUT2WEBSTREAM_UPDATES=off` turns it off; `notify` is the default.
+- `STDOUT2WEBSTREAM_NO_UPDATE_NOTIFIER=1` or `NO_UPDATE_NOTIFIER=1` turns it off too.
+- It is off in CI (when `CI` is set), when `NODE_ENV=test`, and under `sudo`.
+- A copy that is not a global install (a project's dependency, `npx`, `bunx`, a checkout) gets no notice and is never touched: there the project's lockfile decides. The Docker image runs `index.ts`, which has no check.
+
+Each installed copy keeps its last check in `~/.cache/stdout2webstream/update-check-<id>.txt` (under `$XDG_CACHE_HOME` when that is set; `%LOCALAPPDATA%\stdout2webstream\` on Windows). The registry is told the package name and the version that runs, nothing else. The levels and the rules behind them: [docs/updates.md](https://github.com/snomiao/rustify/blob/main/docs/updates.md).
 
 ## Use cases
 
