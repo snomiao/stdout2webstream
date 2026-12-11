@@ -9,3 +9,5 @@ for (const invocation of [['bun', file('../index.ts')], [binary], [process.execP
   execFileSync(process.execPath, [file('./stream.mjs'), ...invocation], { stdio: 'inherit' });
 }
 execFileSync(process.execPath, [file('./runtime-options.mjs'), binary], { stdio: 'inherit' });
+// The update notice in each half (README "Updates").
+execFileSync(process.execPath, ['--test', file('./updates.test.mjs')], { stdio: 'inherit' });

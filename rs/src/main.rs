@@ -8,7 +8,8 @@ use axum::{
 use futures_util::stream;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{
-    env, io,
+    env,
+    io::{self, Write},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::Arc,
 };
@@ -21,6 +22,13 @@ use tokio::{
 #[allow(dead_code)]
 #[rustfmt::skip]
 mod js_fallback;
+// Update notices (README "Updates"): the rustify updates template, copied
+// unchanged. Unused here: `upgrade` and `is_upgrade`, as this command has
+// none; `poll` and the `version_on_disk` it reads, which are for level U2;
+// and `TEMPLATE`, which names the template version the file was copied from.
+#[allow(dead_code)]
+#[rustfmt::skip]
+mod update_check;
 
 // ReadableStream.tee() in the original retains the full prefix for the next
 // subscriber. Keep each chunk once; every HTTP response has its own cursor.
@@ -102,13 +110,33 @@ fn bind(port: u16) -> io::Result<TcpListener> {
     TcpListener::from_std(socket.into())
 }
 
+/// What update_check needs to know of this command (README "Updates").
+fn update_config() -> update_check::Config<'static> {
+    update_check::Config {
+        tool: "stdout2webstream",
+        package: "stdout2webstream",
+        // Cargo.toml's version, which the release build stamps with the
+        // version it publishes (rust-npm-release.yml's `version` input).
+        current: env!("CARGO_PKG_VERSION"),
+        // Absolute, since the check starts in the cache directory.
+        root: js_fallback::package_root().map(|root| std::path::absolute(&root).unwrap_or(root)),
+        level: update_check::Level::Notify,
+        interval: update_check::DAY,
+    }
+}
+
 #[tokio::main]
 async fn main() -> io::Result<()> {
     if env::args_os()
         .skip(1)
         .eq([std::ffi::OsStr::new("--version")])
     {
+        // The day's update check when it is due, and the notice (if any)
+        // after the version.
+        let update_notice = update_check::start(&update_config());
         println!("{}", env!("CARGO_PKG_VERSION"));
+        let _ = io::stdout().flush();
+        update_notice.finish();
         return Ok(());
     }
     // Let Bun interpret its own project and user configuration when installed
@@ -131,6 +159,12 @@ async fn main() -> io::Result<()> {
     {
         js_fallback::run("cli.mjs");
     }
+    // The day's update check when it is due, in the background, started with
+    // stdin, stdout and stderr on the null device: it never reads the stream.
+    // Here, after the hand-back: a server handed back gets its check from
+    // cli.mjs. The JavaScript takes this process over, and a check started
+    // before that would never be reaped, a zombie for as long as it serves.
+    let update_notice = update_check::start(&update_config());
     let port = ["BUN_PORT", "PORT", "NODE_PORT"]
         .into_iter()
         .find_map(|name| {
@@ -162,6 +196,11 @@ async fn main() -> io::Result<()> {
         "serving stdin into http://localhost:{}",
         listener.local_addr()?.port()
     );
+    // The notice (if any) right after the startup line, on stderr. A server
+    // ends by a signal, never reaching the end of the command where it would
+    // otherwise go. `finish` takes `update_notice`, so it comes only once.
+    let _ = io::stdout().flush();
+    update_notice.finish();
     let app = Router::new().fallback(stream_stdin).with_state(service);
     axum::serve(listener, app).await
 }

@@ -21,7 +21,8 @@
   },
   "files": [
     "index.ts",
-    "cli.mjs"
+    "cli.mjs",
+    "updates.mjs"
   ],
   "rustify": {
     "bins": {
