@@ -18,14 +18,16 @@ stdout2webstream 0.1.4 is available (this is 0.1.3). Update: npm install -g stdo
 
 stdout still carries only the startup line. `stdout2webstream --version` gives the notice after the version.
 
-- `STDOUT2WEBSTREAM_UPDATES=off` turns it off; `notify` is the default.
+- `STDOUT2WEBSTREAM_UPDATES=off` turns it off; `notify` is the default. `auto` also installs a newer version in the background, with the package manager that installed this copy, and it runs from the next start. This setting also counts from a project's `.env` when bun runs the server there. It only says whether to check and to install: it cannot choose what is installed or from where.
 - `STDOUT2WEBSTREAM_NO_UPDATE_NOTIFIER=1` or `NO_UPDATE_NOTIFIER=1` turns it off too.
 - It is off in CI (when `CI` is set), when `NODE_ENV=test`, and under `sudo`.
 - A copy that is not a global install (a project's dependency, `npx`, `bunx`, a checkout) gets no notice and is never touched: there the project's lockfile decides. The Docker image runs `index.ts`, which has no check.
 
 Each installed copy keeps its last check in `~/.cache/stdout2webstream/update-check-<id>.txt` (under `$XDG_CACHE_HOME` when that is set; `%LOCALAPPDATA%\stdout2webstream\` on Windows). The registry is told the package name and the version that runs, nothing else.
 
-The directory you start `stdout2webstream` in never decides where the check goes, which program runs it or where it is kept. Your own registry, proxy and certificate settings, from your shell, are used; those in a project's `.env` or `.npmrc`, and programs in its `node_modules/.bin`, are not. Where the two cannot be told apart, nothing is checked and no notice is shown. That happens on macOS and Windows when a `.env` file there names such a setting that is also set, and under `npx` or `npm run` in a project with an `.npmrc` of its own.
+The directory you start `stdout2webstream` in never decides where the check goes, which program runs it or where it is kept. Your own registry, proxy and certificate settings, from your shell, are used; those in a project's `.env` or `.npmrc`, and programs in its `node_modules/.bin`, are not. Where the two cannot be told apart, nothing is checked and no notice is shown. That happens on macOS and Windows when a `.env` file there names such a setting that is also set, and when npm starts the command (`npx`, `npm run`) in a project whose `.npmrc` sets something that matters to an install, such as a registry. An `.npmrc` with other settings, such as `engine-strict`, stops nothing.
+
+If your own `~/.npmrc` takes a value from your shell, such as a registry token written as `${NPM_TOKEN}`, an install gets that variable, with your shell's value. A project's files cannot name one or change its value.
 
 The levels and the rules behind them: [docs/updates.md](https://github.com/snomiao/rustify/blob/main/docs/updates.md).
 

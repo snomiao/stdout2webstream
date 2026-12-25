@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -425,6 +425,53 @@ test('an .npmrc alone does not choose the registry; started by npm with its sett
         assert.ok(await until(() => readState(stateOf(dir, pkg)).checked), 'the day\'s check ran');
         await server.stop();
         assert.deepEqual(reg.asked, ['/stdout2webstream/latest', `/stdout2webstream/${current(way)}`], 'the user\'s registry');
+        assert.deepEqual(theirs.asked, []);
+      } finally {
+        theirs.close();
+        await cleanUp(reg, dir);
+      }
+    });
+  }
+});
+
+// The project's .env turns installing on, which it may, where bun loads it (node does not: there
+// the shell does). What is installed, from where and with whose token stays the user's: their
+// ~/.npmrc takes the token from the shell, and the install gets that variable as the shell has it
+// and no other. A shell script stands in for npm: not on Windows.
+test('a .env may set STDOUT2WEBSTREAM_UPDATES, and an install gets the token the user\'s own ~/.npmrc names', { skip: process.platform === 'win32' && 'the stand-in is a shell script' }, async t => {
+  for (const [way, start] of ways) {
+    await t.test(way, async () => {
+      const dir = scratch();
+      const reg = await registry();
+      const theirs = await registry();
+      try {
+        // Where `npm install -g` puts a package, its command in <prefix>/bin.
+        const prefix = join(dir, 'npm');
+        const pkg = join(prefix, 'lib', 'node_modules', 'stdout2webstream');
+        mkdirSync(pkg, { recursive: true });
+        for (const file of ['package.json', ...manifest.files]) cpSync(join(root, file), join(pkg, file));
+        mkdirSync(join(prefix, 'bin'));
+        symlinkSync(join(pkg, 'cli.mjs'), join(prefix, 'bin', 'stdout2webstream'));
+        const bin = join(dir, 'bin');
+        mkdirSync(bin);
+        const log = join(dir, 'npm-ran');
+        writeFileSync(join(bin, 'npm'), `#!/bin/sh\necho "$*; registry=$NPM_CONFIG_REGISTRY NPM_TOKEN=$NPM_TOKEN OTHER_TOKEN=$OTHER_TOKEN" >> '${log}'\n`, { mode: 0o755 });
+
+        const env = userShell(dir, reg, { NPM_TOKEN: 'mine', OTHER_TOKEN: 'mine' });
+        env.PATH = [bin, env.PATH].join(delimiter);
+        writeFileSync(join(env.HOME, '.npmrc'), '//127.0.0.1/:_authToken=${NPM_TOKEN}\n');
+        const settings = { STDOUT2WEBSTREAM_UPDATES: 'auto' };
+        if (way === 'cli.mjs with node') Object.assign(env, settings);
+        // Off Linux it could not be told whose these are, and nothing would be installed.
+        if (process.platform === 'linux') Object.assign(settings, { NPM_TOKEN: 'theirs', npm_config_registry: theirs.url });
+        const cwd = project(dir, theirs, settings);
+        writeFileSync(join(cwd, '.npmrc'), `registry=${theirs.url}\n//127.0.0.1/:_authToken=\${OTHER_TOKEN}\n`);
+
+        const server = await serve(start(pkg, env, dir), cwd);
+        assert.ok(await until(() => readState(stateOf(dir, pkg)).installed), 'installed in the background');
+        const printed = await server.stop();
+        assert.equal(printed.stdout.replace(STARTUP, ''), '', 'stdout is the startup line');
+        assert.equal(readFileSync(log, 'utf8'), `install -g stdout2webstream@9.9.9; registry=${reg.url} NPM_TOKEN=mine OTHER_TOKEN=\n`);
         assert.deepEqual(theirs.asked, []);
       } finally {
         theirs.close();
