@@ -372,10 +372,12 @@ function userShell(dir, reg, extra = {}) {
 
 // With a .env there the binary hands back to cli.mjs, for which bun loads the file: see `ways` for
 // Windows. On Linux the user's variables are told from the file's, and the check goes to the user's
-// registry. Elsewhere they cannot be: nothing is checked.
+// registry. Elsewhere they cannot be where a variable that is set is named in the file: nothing is
+// checked. On macOS none is when node runs cli.mjs: node does not load the file, and the user's
+// registry has the other spelling (one name on Windows, two on macOS). So the user's is asked.
 test('a .env and an .npmrc where the server starts do not choose the registry, or where the check is kept', async t => {
-  const exact = process.platform === 'linux';
   for (const [way, start] of ways.filter(([way]) => !(way === 'binary' && process.platform === 'win32'))) {
+    const exact = process.platform === 'linux' || (process.platform === 'darwin' && way === 'cli.mjs with node');
     await t.test(way, async () => {
       const dir = scratch();
       const reg = await registry();
