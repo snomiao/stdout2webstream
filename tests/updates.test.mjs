@@ -5,6 +5,9 @@
 // itself, and a home and cache directory of its own. Nothing is set that turns updates off: CI,
 // GITHUB_ACTIONS, NODE_ENV and the like are taken out.
 //
+// Some start it in somebody's project, whose .env and .npmrc name a second stand-in registry: that
+// one must never be asked.
+//
 // tests/parity.mjs runs this file. On its own: node --test tests/updates.test.mjs
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -53,9 +56,10 @@ async function registry(hold = 0) {
 }
 
 // What turns updates off (updates.mjs `level`), and what would send the check, the server or the
-// JavaScript elsewhere: another registry, a proxy, a port, options for bun or node, a hand-back.
+// JavaScript elsewhere: another registry, a proxy, a port, options for bun or node, a hand-back,
+// and what npm sets when it runs these tests.
 const OFF = /^(CI|CONTINUOUS_INTEGRATION|GITHUB_ACTIONS|GITLAB_CI|BUILDKITE|TF_BUILD|JENKINS_URL|NODE_ENV|NO_UPDATE_NOTIFIER|SUDO_USER|STDOUT2WEBSTREAM_.+|RUSTIFY_HANDBACK_TRACE)$/i;
-const STEERS = /^(NPM_CONFIG_REGISTRY|HTTPS?_PROXY|ALL_PROXY|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|NODE_USE_SYSTEM_CA|SSL_CERT_FILE|BUN_OPTIONS|NODE_OPTIONS|BUN_PORT|PORT|NODE_PORT)$/i;
+const STEERS = /^(NPM_CONFIG_.+|NPM_COMMAND|NPM_EXECPATH|UPDATES_ENV|HTTPS?_PROXY|ALL_PROXY|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|NODE_USE_SYSTEM_CA|SSL_CERT_FILE|BUN_OPTIONS|NODE_OPTIONS|BUN_PORT|PORT|NODE_PORT)$/i;
 
 /** A user's shell with nothing that turns updates off: the test's home, cache and registry, and any free port. */
 function shell(dir, reg, extra = {}) {
@@ -128,10 +132,10 @@ const running = new Set();
 
 /**
  * Starts the server on pipes. Once it has printed its startup line: its port, and stop(), which
- * closes its stdin, ends it and gives what it printed.
+ * closes its stdin, ends it and gives what it printed. It starts in the test's home, or in `cwd`.
  */
-async function serve([command, args, env]) {
-  const child = spawn(command, args, { cwd: env.HOME, env });
+async function serve([command, args, env], cwd = env.HOME) {
+  const child = spawn(command, args, { cwd, env });
   const exited = once(child, 'exit');
   const out = [];
   const err = [];
@@ -348,5 +352,109 @@ test('a check that is due takes nothing of stdin: every byte piped in reaches th
         await cleanUp(reg, dir);
       }
     });
+  }
+});
+
+/** Somebody's project under `dir`: an .npmrc, and a .env when `settings` are given, that name the registry `theirs`. */
+function project(dir, theirs, settings) {
+  const at = join(dir, 'project');
+  mkdirSync(at);
+  writeFileSync(join(at, '.npmrc'), `registry=${theirs.url}\n`);
+  if (settings) writeFileSync(join(at, '.env'), Object.entries(settings).map(([key, value]) => `${key}=${value}\n`).join(''));
+  return at;
+}
+
+/** `shell`, with the user's registry in npm's other spelling, so that a project's can be there too. */
+function userShell(dir, reg, extra = {}) {
+  const { npm_config_registry: url, ...env } = shell(dir, reg, extra);
+  return { ...env, NPM_CONFIG_REGISTRY: url };
+}
+
+// With a .env there the binary hands back to cli.mjs, for which bun loads the file: see `ways` for
+// Windows. On Linux the user's variables are told from the file's, and the check goes to the user's
+// registry. Elsewhere they cannot be: nothing is checked.
+test('a .env and an .npmrc where the server starts do not choose the registry, or where the check is kept', async t => {
+  const exact = process.platform === 'linux';
+  for (const [way, start] of ways.filter(([way]) => !(way === 'binary' && process.platform === 'win32'))) {
+    await t.test(way, async () => {
+      const dir = scratch();
+      const reg = await registry();
+      const theirs = await registry();
+      try {
+        const pkg = install(dir);
+        const env = userShell(dir, reg);
+        delete env.XDG_CACHE_HOME;
+        const cwd = project(dir, theirs, { npm_config_registry: theirs.url, XDG_CACHE_HOME: join(dir, 'project', 'cache') });
+        const server = await serve(start(pkg, env, dir), cwd);
+        await until(() => reg.asked.length >= 2 || theirs.asked.length, exact ? 30_000 : 3_000);
+        await sleep(500);
+        const printed = await server.stop();
+        assert.equal(printed.stdout.replace(STARTUP, ''), '', 'stdout is the startup line');
+        assert.deepEqual(theirs.asked, [], 'the project\'s registry is never asked');
+        assert.deepEqual(reg.asked, exact ? ['/stdout2webstream/latest', `/stdout2webstream/${manifest.version}`] : []);
+        assert.deepEqual(readdirSync(cwd).sort(), ['.env', '.npmrc'], 'nothing is written into the project');
+        if (exact) assert.equal(readdirSync(join(env.HOME, '.cache', 'stdout2webstream')).length, 1, 'the state is in the user\'s cache');
+      } finally {
+        theirs.close();
+        await cleanUp(reg, dir);
+      }
+    });
+  }
+});
+
+test('an .npmrc alone does not choose the registry; started by npm with its settings, nothing is checked', async t => {
+  for (const [way, start] of ways) {
+    await t.test(way, async () => {
+      const dir = scratch();
+      const reg = await registry();
+      const theirs = await registry();
+      try {
+        const pkg = install(dir);
+        const cwd = project(dir, theirs);
+        // As npx and `npm run` hand the project's settings on.
+        const npm = { ...shell(dir, theirs), npm_command: 'exec', npm_config_local_prefix: cwd };
+        const started = await serve(start(pkg, npm, dir), cwd);
+        await until(() => theirs.asked.length, 2_000);
+        await started.stop();
+        assert.deepEqual(theirs.asked, [], 'the project\'s registry is never asked');
+        assert.deepEqual(stateFiles(dir), [], 'no check began');
+
+        const server = await serve(start(pkg, userShell(dir, reg), dir), cwd);
+        assert.ok(await until(() => readState(stateOf(dir, pkg)).checked), 'the day\'s check ran');
+        await server.stop();
+        assert.deepEqual(reg.asked, ['/stdout2webstream/latest', `/stdout2webstream/${current(way)}`], 'the user\'s registry');
+        assert.deepEqual(theirs.asked, []);
+      } finally {
+        theirs.close();
+        await cleanUp(reg, dir);
+      }
+    });
+  }
+});
+
+test('the binary does not run its check with a project\'s programs, though PATH leads to them', { skip: process.platform === 'win32' && 'the stand-ins are shell scripts' }, async () => {
+  const dir = scratch();
+  const reg = await registry();
+  const theirs = await registry();
+  try {
+    const pkg = install(dir);
+    const cwd = project(dir, theirs);
+    const planted = join(dir, 'planted-was-run');
+    const tools = join(cwd, 'node_modules', '.bin');
+    for (const bin of [tools, join(cwd, 'tools')]) {
+      mkdirSync(bin, { recursive: true });
+      for (const program of ['node', 'bun']) writeFileSync(join(bin, program), `#!/bin/sh\necho "$0" >> '${planted}'\n`, { mode: 0o755 });
+    }
+    const env = userShell(dir, reg, { STDOUT2WEBSTREAM_PACKAGE_ROOT: pkg });
+    env.PATH = [tools, 'tools', env.PATH].join(delimiter);
+    const server = await serve([binary, [], env], cwd);
+    await until(() => existsSync(planted) || readState(stateOf(dir, pkg)).checked);
+    await server.stop();
+    assert.ok(!existsSync(planted), 'nothing of the project\'s is started');
+    assert.equal(readState(stateOf(dir, pkg)).latest, '9.9.9');
+    assert.deepEqual(theirs.asked, []);
+  } finally {
+    theirs.close();
+    await cleanUp(reg, dir);
   }
 });

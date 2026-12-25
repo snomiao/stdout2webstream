@@ -23,7 +23,11 @@ stdout still carries only the startup line. `stdout2webstream --version` gives t
 - It is off in CI (when `CI` is set), when `NODE_ENV=test`, and under `sudo`.
 - A copy that is not a global install (a project's dependency, `npx`, `bunx`, a checkout) gets no notice and is never touched: there the project's lockfile decides. The Docker image runs `index.ts`, which has no check.
 
-Each installed copy keeps its last check in `~/.cache/stdout2webstream/update-check-<id>.txt` (under `$XDG_CACHE_HOME` when that is set; `%LOCALAPPDATA%\stdout2webstream\` on Windows). The registry is told the package name and the version that runs, nothing else. The levels and the rules behind them: [docs/updates.md](https://github.com/snomiao/rustify/blob/main/docs/updates.md).
+Each installed copy keeps its last check in `~/.cache/stdout2webstream/update-check-<id>.txt` (under `$XDG_CACHE_HOME` when that is set; `%LOCALAPPDATA%\stdout2webstream\` on Windows). The registry is told the package name and the version that runs, nothing else.
+
+The directory you start `stdout2webstream` in never decides where the check goes, which program runs it or where it is kept. Your own registry, proxy and certificate settings, from your shell, are used; those in a project's `.env` or `.npmrc`, and programs in its `node_modules/.bin`, are not. Where the two cannot be told apart, nothing is checked and no notice is shown. That happens on macOS and Windows when a `.env` file there names such a setting that is also set, and under `npx` or `npm run` in a project with an `.npmrc` of its own.
+
+The levels and the rules behind them: [docs/updates.md](https://github.com/snomiao/rustify/blob/main/docs/updates.md).
 
 ## Use cases
 
