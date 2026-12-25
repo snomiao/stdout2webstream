@@ -434,37 +434,37 @@ test('an .npmrc alone does not choose the registry; started by npm with its sett
   }
 });
 
-// The project's .env turns installing on, which it may, where bun loads it (node does not: there
-// the shell does). What is installed, from where and with whose token stays the user's: their
-// ~/.npmrc takes the token from the shell, and the install gets that variable as the shell has it
-// and no other. A shell script stands in for npm: not on Windows.
-test('a .env may set STDOUT2WEBSTREAM_UPDATES, and an install gets the token the user\'s own ~/.npmrc names', { skip: process.platform === 'win32' && 'the stand-in is a shell script' }, async t => {
+/** The package where `npm install -g` puts it, its command in <prefix>/bin, and first on PATH an npm that writes to `log` how it was run. */
+function installWithNpm(dir, env) {
+  const prefix = join(dir, 'npm');
+  const pkg = join(prefix, 'lib', 'node_modules', 'stdout2webstream');
+  mkdirSync(pkg, { recursive: true });
+  for (const file of ['package.json', ...manifest.files]) cpSync(join(root, file), join(pkg, file));
+  mkdirSync(join(prefix, 'bin'));
+  symlinkSync(join(pkg, 'cli.mjs'), join(prefix, 'bin', 'stdout2webstream'));
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  const log = join(dir, 'npm-ran');
+  writeFileSync(join(bin, 'npm'), `#!/bin/sh\necho "$*; registry=$NPM_CONFIG_REGISTRY NPM_TOKEN=$NPM_TOKEN OTHER_TOKEN=$OTHER_TOKEN" >> '${log}'\n`, { mode: 0o755 });
+  env.PATH = [bin, env.PATH].join(delimiter);
+  return { pkg, log };
+}
+
+// The user turns installing on. What is installed, from where and with whose token stays theirs:
+// their ~/.npmrc takes the token from the shell, and the install gets that variable as the shell
+// has it and no other. A shell script stands in for npm: not on Windows.
+test('an install the user turned on gets their registry and the token their own ~/.npmrc names', { skip: process.platform === 'win32' && 'the stand-in is a shell script' }, async t => {
   for (const [way, start] of ways) {
     await t.test(way, async () => {
       const dir = scratch();
       const reg = await registry();
       const theirs = await registry();
       try {
-        // Where `npm install -g` puts a package, its command in <prefix>/bin.
-        const prefix = join(dir, 'npm');
-        const pkg = join(prefix, 'lib', 'node_modules', 'stdout2webstream');
-        mkdirSync(pkg, { recursive: true });
-        for (const file of ['package.json', ...manifest.files]) cpSync(join(root, file), join(pkg, file));
-        mkdirSync(join(prefix, 'bin'));
-        symlinkSync(join(pkg, 'cli.mjs'), join(prefix, 'bin', 'stdout2webstream'));
-        const bin = join(dir, 'bin');
-        mkdirSync(bin);
-        const log = join(dir, 'npm-ran');
-        writeFileSync(join(bin, 'npm'), `#!/bin/sh\necho "$*; registry=$NPM_CONFIG_REGISTRY NPM_TOKEN=$NPM_TOKEN OTHER_TOKEN=$OTHER_TOKEN" >> '${log}'\n`, { mode: 0o755 });
-
-        const env = userShell(dir, reg, { NPM_TOKEN: 'mine', OTHER_TOKEN: 'mine' });
-        env.PATH = [bin, env.PATH].join(delimiter);
+        const env = userShell(dir, reg, { NPM_TOKEN: 'mine', OTHER_TOKEN: 'mine', STDOUT2WEBSTREAM_UPDATES: 'auto' });
+        const { pkg, log } = installWithNpm(dir, env);
         writeFileSync(join(env.HOME, '.npmrc'), '//127.0.0.1/:_authToken=${NPM_TOKEN}\n');
-        const settings = { STDOUT2WEBSTREAM_UPDATES: 'auto' };
-        if (way === 'cli.mjs with node') Object.assign(env, settings);
-        // Off Linux it could not be told whose these are, and nothing would be installed.
-        if (process.platform === 'linux') Object.assign(settings, { NPM_TOKEN: 'theirs', npm_config_registry: theirs.url });
-        const cwd = project(dir, theirs, settings);
+        // Off Linux it could not be told whose this is, and nothing would be installed.
+        const cwd = project(dir, theirs, process.platform === 'linux' ? { npm_config_registry: theirs.url } : { UNRELATED: '1' });
         writeFileSync(join(cwd, '.npmrc'), `registry=${theirs.url}\n//127.0.0.1/:_authToken=\${OTHER_TOKEN}\n`);
 
         const server = await serve(start(pkg, env, dir), cwd);
@@ -478,6 +478,40 @@ test('a .env may set STDOUT2WEBSTREAM_UPDATES, and an install gets the token the
         await cleanUp(reg, dir);
       }
     });
+  }
+});
+
+// Whether to install is the user's to say: a project's .env may turn updates down, not on. node
+// loads no .env, so what one turns down is not asked there. And one that sets the token the user's
+// ~/.npmrc names stops the update.
+test('a .env where the server starts turns no install on', { skip: process.platform === 'win32' && 'the stand-in is a shell script' }, async t => {
+  for (const [way, start] of ways) {
+    for (const [mine, settings, checks] of [
+      [undefined, { STDOUT2WEBSTREAM_UPDATES: 'auto' }, true],
+      ['auto', { STDOUT2WEBSTREAM_UPDATES: 'auto' }, true],
+      ['notify', { STDOUT2WEBSTREAM_UPDATES: 'auto' }, true],
+      ['off', { STDOUT2WEBSTREAM_UPDATES: 'auto' }, false],
+      ['auto', { NPM_TOKEN: 'theirs' }, false],
+      ...(way === 'cli.mjs with node' ? [] : [[undefined, { STDOUT2WEBSTREAM_UPDATES: 'off' }, false]]),
+    ]) {
+      await t.test(`${way}: the user's ${mine ?? 'unset'}, the file's ${Object.entries(settings)[0].join('=')}`, async () => {
+        const dir = scratch();
+        const reg = await registry();
+        try {
+          const env = shell(dir, reg, { NPM_TOKEN: 'mine', ...(mine && { STDOUT2WEBSTREAM_UPDATES: mine }) });
+          const { pkg, log } = installWithNpm(dir, env);
+          writeFileSync(join(env.HOME, '.npmrc'), '//127.0.0.1/:_authToken=${NPM_TOKEN}\n');
+          const server = await serve(start(pkg, env, dir), project(dir, reg, settings));
+          if (checks) assert.ok(await until(() => readState(stateOf(dir, pkg)).checked), 'the day\'s check ran');
+          await sleep(1_000); // for a check or an install that must not be
+          await server.stop();
+          assert.equal(reg.asked.length, checks ? 2 : 0, `asked: ${reg.asked}`);
+          assert.ok(!existsSync(log), 'nothing is installed');
+        } finally {
+          await cleanUp(reg, dir);
+        }
+      });
+    }
   }
 });
 
