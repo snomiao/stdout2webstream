@@ -482,16 +482,16 @@ test('an install the user turned on gets their registry and the token their own 
 });
 
 // Whether to install is the user's to say: a project's .env may turn updates down, not on. node
-// loads no .env, so what one turns down is not asked there. And one that sets the token the user's
-// ~/.npmrc names stops the update.
-test('a .env where the server starts turns no install on', { skip: process.platform === 'win32' && 'the stand-in is a shell script' }, async t => {
+// loads no .env, so what one turns down is not asked there. One that sets the token the user's
+// ~/.npmrc names stops nothing: the install goes on without it.
+test('a .env where the server starts turns no install on, and a token in one stops none', { skip: process.platform === 'win32' && 'the stand-in is a shell script' }, async t => {
   for (const [way, start] of ways) {
-    for (const [mine, settings, checks] of [
+    for (const [mine, settings, checks, installs] of [
       [undefined, { STDOUT2WEBSTREAM_UPDATES: 'auto' }, true],
       ['auto', { STDOUT2WEBSTREAM_UPDATES: 'auto' }, true],
       ['notify', { STDOUT2WEBSTREAM_UPDATES: 'auto' }, true],
       ['off', { STDOUT2WEBSTREAM_UPDATES: 'auto' }, false],
-      ['auto', { NPM_TOKEN: 'theirs' }, false],
+      ['auto', { NPM_TOKEN: 'theirs' }, true, true],
       ...(way === 'cli.mjs with node' ? [] : [[undefined, { STDOUT2WEBSTREAM_UPDATES: 'off' }, false]]),
     ]) {
       await t.test(`${way}: the user's ${mine ?? 'unset'}, the file's ${Object.entries(settings)[0].join('=')}`, async () => {
@@ -502,11 +502,12 @@ test('a .env where the server starts turns no install on', { skip: process.platf
           const { pkg, log } = installWithNpm(dir, env);
           writeFileSync(join(env.HOME, '.npmrc'), '//127.0.0.1/:_authToken=${NPM_TOKEN}\n');
           const server = await serve(start(pkg, env, dir), project(dir, reg, settings));
-          if (checks) assert.ok(await until(() => readState(stateOf(dir, pkg)).checked), 'the day\'s check ran');
+          if (checks) assert.ok(await until(() => readState(stateOf(dir, pkg))[installs ? 'installed' : 'checked']), 'the day\'s check ran');
           await sleep(1_000); // for a check or an install that must not be
           await server.stop();
           assert.equal(reg.asked.length, checks ? 2 : 0, `asked: ${reg.asked}`);
-          assert.ok(!existsSync(log), 'nothing is installed');
+          if (installs) assert.equal(readFileSync(log, 'utf8'), 'install -g stdout2webstream@9.9.9; registry= NPM_TOKEN= OTHER_TOKEN=\n');
+          else assert.ok(!existsSync(log), 'nothing is installed');
         } finally {
           await cleanUp(reg, dir);
         }
