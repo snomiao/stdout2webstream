@@ -25,7 +25,10 @@ mod js_fallback;
 // Update notices (README "Updates"): the rustify updates template, copied
 // unchanged. Unused here: `upgrade` and `is_upgrade`, as this command has
 // none; `poll` and the `version_on_disk` it reads, which are for level U2;
-// and `TEMPLATE`, which names the template version the file was copied from.
+// `remember_environment` and `mark`, for a binary that loads `.env` files into
+// its own environment, which this one never does (it hands back to Bun where
+// there is one); and `TEMPLATE`, which names the template version the file was
+// copied from.
 #[allow(dead_code)]
 #[rustfmt::skip]
 mod update_check;
